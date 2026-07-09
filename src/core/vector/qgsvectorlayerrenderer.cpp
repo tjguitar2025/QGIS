@@ -16,6 +16,7 @@
 #include "qgsvectorlayerrenderer.h"
 
 #include "qgsapplication.h"
+#include "qgscoordinatereferencesystemutils.h"
 #include "qgsexception.h"
 #include "qgsexpressioncontextutils.h"
 #include "qgsfeaturefilterprovider.h"
@@ -537,6 +538,13 @@ void QgsVectorLayerRenderer::drawRenderer( QgsFeatureRenderer *renderer, QgsFeat
   if ( mSelectionSymbol && isMainRenderer )
     mSelectionSymbol->startRender( context, mFields );
 
+  QgsGeometry horizonGeom;
+  double lat, lon;
+  if ( context.coordinateTransform().destinationCrs().topocentricOrigin( lat, lon ) )
+  {
+    horizonGeom = QgsCoordinateReferenceSystemUtils::topocentricHorizonGeometry( context.coordinateTransform().destinationCrs(), context.coordinateTransform().sourceCrs(), context.transformContext() );
+  }
+
   QgsFeature fet;
   while ( fit.nextFeature( fet ) )
   {
@@ -549,7 +557,17 @@ void QgsVectorLayerRenderer::drawRenderer( QgsFeatureRenderer *renderer, QgsFeat
       }
 
       if ( !fet.hasGeometry() || fet.geometry().isEmpty() )
-        continue; // skip features without geometry
+        continue;
+
+      // topocentric horizon clipping
+      if ( !horizonGeom.isEmpty() )
+      {
+        QgsGeometry clippedGeom = fet.geometry().intersection( horizonGeom );
+        if ( clippedGeom.isEmpty() )
+          continue;
+
+        fet.setGeometry( clippedGeom );
+      }
 
       if ( clipEngine && !clipEngine->intersects( fet.geometry().constGet() ) )
         continue; // skip features outside of clipping region
@@ -719,6 +737,13 @@ void QgsVectorLayerRenderer::drawRendererLevels( QgsFeatureRenderer *renderer, Q
   timer.start();
   quint64 totalLabelTime = 0;
 
+  QgsGeometry horizonGeom;
+  double lat, lon;
+  if ( context.coordinateTransform().destinationCrs().topocentricOrigin( lat, lon ) )
+  {
+    horizonGeom = QgsCoordinateReferenceSystemUtils::topocentricHorizonGeometry( context.coordinateTransform().destinationCrs(), context.coordinateTransform().sourceCrs(), context.transformContext() );
+  }
+
   // 1. fetch features
   QgsFeature fet;
   QVector<QVariant> prevValues; // previous values of ORDER BY attributes
@@ -732,7 +757,17 @@ void QgsVectorLayerRenderer::drawRendererLevels( QgsFeatureRenderer *renderer, Q
     }
 
     if ( !fet.hasGeometry() )
-      continue; // skip features without geometry
+      continue;
+
+    // topocentric horizon clipping
+    if ( !horizonGeom.isEmpty() )
+    {
+      QgsGeometry clippedGeom = fet.geometry().intersection( horizonGeom );
+      if ( clippedGeom.isEmpty() )
+        continue;
+
+      fet.setGeometry( clippedGeom );
+    }
 
     if ( clipEngine && !clipEngine->intersects( fet.geometry().constGet() ) )
       continue; // skip features outside of clipping region
