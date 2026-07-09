@@ -164,16 +164,16 @@ QgsVectorLayer::QgsVectorLayer( const QString &vectorLayerPath, const QString &b
   setProviderType( providerKey );
 
   mGeometryOptions = std::make_unique<QgsGeometryOptions>();
-  mActions = new QgsActionManager( this );
-  mConditionalStyles = new QgsConditionalLayerStyles( this );
-  mStoredExpressionManager = new QgsStoredExpressionManager();
+  mActions = std::make_unique<QgsActionManager>( this );
+  mConditionalStyles = std::make_unique<QgsConditionalLayerStyles>( this );
+  mStoredExpressionManager = std::make_unique<QgsStoredExpressionManager>();
   mStoredExpressionManager->setParent( this );
 
-  mJoinBuffer = new QgsVectorLayerJoinBuffer( this );
+  mJoinBuffer = std::make_unique<QgsVectorLayerJoinBuffer>( this );
   mJoinBuffer->setParent( this );
-  connect( mJoinBuffer, &QgsVectorLayerJoinBuffer::joinedFieldsChanged, this, &QgsVectorLayer::onJoinedFieldsChanged );
+  connect( mJoinBuffer.get(), &QgsVectorLayerJoinBuffer::joinedFieldsChanged, this, &QgsVectorLayer::onJoinedFieldsChanged );
 
-  mExpressionFieldBuffer = new QgsExpressionFieldBuffer();
+  mExpressionFieldBuffer = std::make_unique<QgsExpressionFieldBuffer>();
   // if we're given a provider type, try to create and bind one to this layer
   if ( !vectorLayerPath.isEmpty() && !mProviderKey.isEmpty() )
   {
@@ -233,20 +233,6 @@ QgsVectorLayer::~QgsVectorLayer()
 
   setValid( false );
 
-  delete mDataProvider;
-  delete mEditBuffer;
-  delete mJoinBuffer;
-  delete mExpressionFieldBuffer;
-  delete mLabeling;
-  delete mDiagramLayerSettings;
-  delete mDiagramRenderer;
-
-  delete mActions;
-
-  delete mRenderer;
-  delete mConditionalStyles;
-  delete mStoredExpressionManager;
-
   if ( mFeatureCounter )
     mFeatureCounter->cancel();
 
@@ -275,7 +261,7 @@ QgsVectorLayer *QgsVectorLayer::clone() const
   QgsVectorLayer *layer = new QgsVectorLayer( dataSource, name(), mProviderKey, options );
   if ( mDataProvider && layer->dataProvider() )
   {
-    layer->dataProvider()->handlePostCloneOperations( mDataProvider );
+    layer->dataProvider()->handlePostCloneOperations( mDataProvider.get() );
   }
   QgsMapLayer::clone( layer );
   layer->mXmlExtent2D = mXmlExtent2D;
@@ -738,7 +724,7 @@ QgsVectorDataProvider *QgsVectorLayer::dataProvider()
   // non fatal for now -- the "rasterize" processing algorithm is not thread safe and calls this
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS_NON_FATAL
 
-  return mDataProvider;
+  return mDataProvider.get();
 }
 
 const QgsVectorDataProvider *QgsVectorLayer::dataProvider() const
@@ -746,7 +732,7 @@ const QgsVectorDataProvider *QgsVectorLayer::dataProvider() const
   // non fatal for now -- the "rasterize" processing algorithm is not thread safe and calls this
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS_NON_FATAL
 
-  return mDataProvider;
+  return mDataProvider.get();
 }
 
 QgsMapLayerSelectionProperties *QgsVectorLayer::selectionProperties()
@@ -795,8 +781,8 @@ void QgsVectorLayer::setDiagramRenderer( QgsDiagramRenderer *r )
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  delete mDiagramRenderer;
-  mDiagramRenderer = r;
+  mDiagramRenderer.reset( r );
+
   emit rendererChanged();
   emit styleChanged();
 }
@@ -1315,7 +1301,7 @@ QgsConditionalLayerStyles *QgsVectorLayer::conditionalStyles() const
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  return mConditionalStyles;
+  return mConditionalStyles.get();
 }
 
 QgsFeatureIterator QgsVectorLayer::getFeatures( const QgsFeatureRequest &request ) const
@@ -1809,11 +1795,10 @@ void QgsVectorLayer::setLabeling( QgsAbstractVectorLayerLabeling *labeling )
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  if ( mLabeling == labeling )
+  if ( mLabeling.get() == labeling )
     return;
 
-  delete mLabeling;
-  mLabeling = labeling;
+  mLabeling.reset( labeling );
 }
 
 bool QgsVectorLayer::startEditing()
@@ -2240,7 +2225,7 @@ bool QgsVectorLayer::setDataProvider( QString const &provider, const QgsDataProv
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
   mProviderKey = provider;
-  delete mDataProvider;
+  mDataProvider.reset();
 
   // For Postgres provider primary key unicity is tested at construction time,
   // so it has to be set before initializing the provider,
@@ -2265,11 +2250,11 @@ bool QgsVectorLayer::setDataProvider( QString const &provider, const QgsDataProv
   if ( mPreloadedProvider )
   {
     QgsDebugMsgLevel( u"Attaching map layer %1 to preloaded data provider. Provider belongs to thread %2"_s.arg( id(), QgsThreadingUtils::threadDescription( mPreloadedProvider->thread() ) ), 2 );
-    mDataProvider = qobject_cast< QgsVectorDataProvider * >( mPreloadedProvider.release() );
+    mDataProvider.reset( qobject_cast< QgsVectorDataProvider * >( mPreloadedProvider.release() ) );
   }
   else
   {
-    mDataProvider = qobject_cast<QgsVectorDataProvider *>( QgsProviderRegistry::instance()->createProvider( provider, mDataSource, options, flags ) );
+    mDataProvider.reset( qobject_cast<QgsVectorDataProvider *>( QgsProviderRegistry::instance()->createProvider( provider, mDataSource, options, flags ) ) );
   }
 
   if ( !mDataProvider )
@@ -2280,7 +2265,7 @@ bool QgsVectorLayer::setDataProvider( QString const &provider, const QgsDataProv
   }
 
   mDataProvider->setParent( this );
-  connect( mDataProvider, &QgsVectorDataProvider::raiseError, this, &QgsVectorLayer::raiseError );
+  connect( mDataProvider.get(), &QgsVectorDataProvider::raiseError, this, &QgsVectorLayer::raiseError );
 
   QgsDebugMsgLevel( u"Instantiated the data provider plugin"_s, 2 );
 
@@ -2306,7 +2291,7 @@ bool QgsVectorLayer::setDataProvider( QString const &provider, const QgsDataProv
   }
 
   // TODO: Check if the provider has the capability to send fullExtentCalculated
-  connect( mDataProvider, &QgsVectorDataProvider::fullExtentCalculated, this, [this] { updateExtents(); } );
+  connect( mDataProvider.get(), &QgsVectorDataProvider::fullExtentCalculated, this, [this] { updateExtents(); } );
 
   // get and store the feature type
   mWkbType = mDataProvider->wkbType();
@@ -2397,8 +2382,8 @@ bool QgsVectorLayer::setDataProvider( QString const &provider, const QgsDataProv
     mDataSource = mDataProvider->dataSourceUri( false );
   }
 
-  connect( mDataProvider, &QgsVectorDataProvider::dataChanged, this, &QgsVectorLayer::emitDataChanged );
-  connect( mDataProvider, &QgsVectorDataProvider::dataChanged, this, &QgsVectorLayer::removeSelection );
+  connect( mDataProvider.get(), &QgsVectorDataProvider::dataChanged, this, &QgsVectorLayer::emitDataChanged );
+  connect( mDataProvider.get(), &QgsVectorDataProvider::dataChanged, this, &QgsVectorLayer::removeSelection );
 
   return true;
 } // QgsVectorLayer:: setDataProvider
@@ -2519,7 +2504,7 @@ bool QgsVectorLayer::readSymbology( const QDomNode &layerNode, QString &errorMes
   if ( categories.testFlag( Fields ) )
   {
     if ( !mExpressionFieldBuffer )
-      mExpressionFieldBuffer = new QgsExpressionFieldBuffer();
+      mExpressionFieldBuffer = std::make_unique<QgsExpressionFieldBuffer>();
     mExpressionFieldBuffer->readXml( layerNode );
 
     updateFields();
@@ -3048,12 +3033,12 @@ bool QgsVectorLayer::readStyle( const QDomNode &node, QString &errorMessage, Qgs
     {
       QgsReadWriteContextCategoryPopper p = context.enterCategory( tr( "Diagrams" ) );
 
-      delete mDiagramRenderer;
-      mDiagramRenderer = nullptr;
+      mDiagramRenderer.reset();
+
       QDomElement singleCatDiagramElem = node.firstChildElement( u"SingleCategoryDiagramRenderer"_s );
       if ( !singleCatDiagramElem.isNull() )
       {
-        mDiagramRenderer = new QgsSingleCategoryDiagramRenderer();
+        mDiagramRenderer = std::make_unique<QgsSingleCategoryDiagramRenderer>();
         mDiagramRenderer->readXml( singleCatDiagramElem, context );
       }
       QDomElement linearDiagramElem = node.firstChildElement( u"LinearlyInterpolatedDiagramRenderer"_s );
@@ -3067,13 +3052,13 @@ bool QgsVectorLayer::readStyle( const QDomNode &node, QString &errorMessage, Qgs
             linearDiagramElem.setAttribute( u"classificationField"_s, mFields.at( idx ).name() );
         }
 
-        mDiagramRenderer = new QgsLinearlyInterpolatedDiagramRenderer();
+        mDiagramRenderer = std::make_unique<QgsLinearlyInterpolatedDiagramRenderer>();
         mDiagramRenderer->readXml( linearDiagramElem, context );
       }
       QDomElement stackedDiagramElem = node.firstChildElement( u"StackedDiagramRenderer"_s );
       if ( !stackedDiagramElem.isNull() )
       {
-        mDiagramRenderer = new QgsStackedDiagramRenderer();
+        mDiagramRenderer = std::make_unique<QgsStackedDiagramRenderer>();
         mDiagramRenderer->readXml( stackedDiagramElem, context );
       }
 
@@ -3117,8 +3102,8 @@ bool QgsVectorLayer::readStyle( const QDomNode &node, QString &errorMessage, Qgs
             diagramSettingsElem.appendChild( propertiesElem );
           }
 
-          delete mDiagramLayerSettings;
-          mDiagramLayerSettings = new QgsDiagramLayerSettings();
+          mDiagramLayerSettings = std::make_unique<QgsDiagramLayerSettings>();
+
           mDiagramLayerSettings->readXml( diagramSettingsElem );
         }
       }
@@ -4293,8 +4278,8 @@ bool QgsVectorLayer::rollBack( bool deleteBuffer )
 
   if ( deleteBuffer )
   {
-    delete mEditBuffer;
-    mEditBuffer = nullptr;
+    mEditBuffer.reset();
+
     undoStack()->clear();
   }
   emit editingStopped();
@@ -4542,17 +4527,17 @@ void QgsVectorLayer::setRenderer( QgsFeatureRenderer *r )
   if ( r && !isSpatial() && mWkbType != Qgis::WkbType::Unknown )
     return;
 
-  if ( r != mRenderer )
+  if ( r != mRenderer.get() )
   {
-    delete mRenderer;
-    mRenderer = r;
+    mRenderer.reset( r );
+
     mSymbolFeatureCounted = false;
     mSymbolFeatureCountMap.clear();
     mSymbolFeatureIdMap.clear();
 
     if ( mRenderer )
     {
-      const double refreshRate = QgsSymbolLayerUtils::rendererFrameRate( mRenderer );
+      const double refreshRate = QgsSymbolLayerUtils::rendererFrameRate( mRenderer.get() );
       if ( refreshRate <= 0 )
       {
         mRefreshRendererTimer->stop();
@@ -5328,38 +5313,37 @@ void QgsVectorLayer::createEditBuffer()
 
   if ( mDataProvider->transaction() )
   {
-    mEditBuffer = new QgsVectorLayerEditPassthrough( this );
+    mEditBuffer = std::make_unique<QgsVectorLayerEditPassthrough>( this );
 
     connect( mDataProvider->transaction(), &QgsTransaction::dirtied, this, &QgsVectorLayer::onDirtyTransaction, Qt::UniqueConnection );
   }
   else
   {
-    mEditBuffer = new QgsVectorLayerEditBuffer( this );
+    mEditBuffer = std::make_unique<QgsVectorLayerEditBuffer>( this );
   }
   // forward signals
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::invalidateSymbolCountedFlag );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::layerModified ); // TODO[MD]: necessary?
-  //connect( mEditBuffer, &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::triggerRepaint ); // TODO[MD]: works well?
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::featureAdded, this, &QgsVectorLayer::onFeatureAdded );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::featureDeleted, this, &QgsVectorLayer::onFeatureDeleted );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::geometryChanged, this, &QgsVectorLayer::geometryChanged );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::attributeValueChanged, this, &QgsVectorLayer::attributeValueChanged );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::attributeAdded, this, &QgsVectorLayer::attributeAdded );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::attributeDeleted, this, &QgsVectorLayer::attributeDeleted );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedAttributesDeleted, this, &QgsVectorLayer::committedAttributesDeleted );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedAttributesAdded, this, &QgsVectorLayer::committedAttributesAdded );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedFeaturesAdded, this, &QgsVectorLayer::committedFeaturesAdded );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedFeaturesRemoved, this, &QgsVectorLayer::committedFeaturesRemoved );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedAttributeValuesChanges, this, &QgsVectorLayer::committedAttributeValuesChanges );
-  connect( mEditBuffer, &QgsVectorLayerEditBuffer::committedGeometriesChanges, this, &QgsVectorLayer::committedGeometriesChanges );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::invalidateSymbolCountedFlag );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::layerModified ); // TODO[MD]: necessary?
+  //connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::layerModified, this, &QgsVectorLayer::triggerRepaint ); // TODO[MD]: works well?
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::featureAdded, this, &QgsVectorLayer::onFeatureAdded );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::featureDeleted, this, &QgsVectorLayer::onFeatureDeleted );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::geometryChanged, this, &QgsVectorLayer::geometryChanged );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::attributeValueChanged, this, &QgsVectorLayer::attributeValueChanged );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::attributeAdded, this, &QgsVectorLayer::attributeAdded );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::attributeDeleted, this, &QgsVectorLayer::attributeDeleted );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedAttributesDeleted, this, &QgsVectorLayer::committedAttributesDeleted );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedAttributesAdded, this, &QgsVectorLayer::committedAttributesAdded );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedFeaturesAdded, this, &QgsVectorLayer::committedFeaturesAdded );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedFeaturesRemoved, this, &QgsVectorLayer::committedFeaturesRemoved );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedAttributeValuesChanges, this, &QgsVectorLayer::committedAttributeValuesChanges );
+  connect( mEditBuffer.get(), &QgsVectorLayerEditBuffer::committedGeometriesChanges, this, &QgsVectorLayer::committedGeometriesChanges );
 }
 
 void QgsVectorLayer::clearEditBuffer()
 {
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
-  delete mEditBuffer;
-  mEditBuffer = nullptr;
+  mEditBuffer.reset();
 }
 
 QVariant QgsVectorLayer::aggregate(
@@ -6088,7 +6072,7 @@ void QgsVectorLayer::setDiagramLayerSettings( const QgsDiagramLayerSettings &s )
   QGIS_PROTECT_QOBJECT_THREAD_ACCESS
 
   if ( !mDiagramLayerSettings )
-    mDiagramLayerSettings = new QgsDiagramLayerSettings();
+    mDiagramLayerSettings = std::make_unique<QgsDiagramLayerSettings>();
   *mDiagramLayerSettings = s;
 }
 
@@ -6774,7 +6758,7 @@ void QgsVectorLayer::onDirtyTransaction( const QString &sql, const QString &name
   QgsTransaction *tr = dataProvider()->transaction();
   if ( tr && mEditBuffer )
   {
-    qobject_cast<QgsVectorLayerEditPassthrough *>( mEditBuffer )->update( tr, sql, name );
+    qobject_cast<QgsVectorLayerEditPassthrough *>( mEditBuffer.get() )->update( tr, sql, name );
   }
 }
 
